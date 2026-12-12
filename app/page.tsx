@@ -2,20 +2,21 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Logo from "@/components/Logo";
-import { copyTextReliable } from "@/lib/open-review";
 import { normalizeCat, normalizeLang, synthesizeSmartReview } from "@/lib/reviews";
 import {
   categories,
   googleReviewUrl,
   mapsDirectionsUrl,
   mapsEmbedUrl,
+  reviewLengths,
   shop,
   vcard,
   whatsappUrl,
+  type ReviewLength,
 } from "@/lib/shop";
 
-const USED_IDS_KEY = `ss-mobile-${shop.area.toLowerCase().replace(/\s+/g, "-")}-b2-used-reviews`;
-const USED_TEXTS_KEY = `ss-mobile-${shop.area.toLowerCase().replace(/\s+/g, "-")}-b2-used-review-texts`;
+const USED_IDS_KEY = `ss-mobile-${shop.area.toLowerCase().replace(/\s+/g, "-")}-used-reviews-v2`;
+const USED_TEXTS_KEY = `ss-mobile-${shop.area.toLowerCase().replace(/\s+/g, "-")}-used-review-texts-v2`;
 
 const copy = {
   en: {
@@ -25,8 +26,9 @@ const copy = {
     done: "Copied! Opening Google… ✓",
     hint: "Tap to copy your review, then paste it on Google.",
     hint2: "Paste it in the review box on Google. 📝",
-    disc: "Edit it to match your own experience before posting.",
+    disc: "Edit 1–2 personal details before posting — genuine reviews last longer.",
     load: "AI is writing a new review...",
+    lines: "Lines",
   },
   hi: {
     lbl: "Aapka Review",
@@ -35,8 +37,9 @@ const copy = {
     done: "Copy ho gaya! Google khul raha hai… ✓",
     hint: "Review copy karein, phir Google par paste karein.",
     hint2: "Google ke review box mein paste karein. 📝",
-    disc: "Post karne se pehle ise apne experience ke hisaab se badlein.",
+    disc: "Post se pehle 1–2 personal details add/edit karo — asli reviews safe rehte hain.",
     load: "AI naya review likh raha hai...",
+    lines: "Lines",
   },
   mr: {
     lbl: "तुमचा रिव्ह्यू",
@@ -45,8 +48,9 @@ const copy = {
     done: "कॉपी झाले! Google उघडत आहे… ✓",
     hint: "रिव्ह्यू कॉपी करण्यासाठी टॅप करा, नंतर Google वर पेस्ट करा.",
     hint2: "Google च्या रिव्ह्यू बॉक्समध्ये पेस्ट करा. 📝",
-    disc: "पोस्ट करण्यापूर्वी तुमच्या अनुभवानुसार यात बदल करू शकता.",
+    disc: "पोस्ट करण्यापूर्वी १–२ वैयक्तिक तपशील बदला — खरी रिव्ह्यू जास्त सुरक्षित राहतात.",
     load: "AI नवीन रिव्ह्यू लिहित आहे...",
+    lines: "ओळी",
   },
 };
 
@@ -73,6 +77,7 @@ function writeList(key: string, items: string[], limit: number) {
 export default function Page() {
   const [cat, setCat] = useState("all");
   const [lang, setLang] = useState<"en" | "hi" | "mr">("en");
+  const [length, setLength] = useState<ReviewLength>("medium");
   const [review, setReview] = useState("");
   const [shown, setShown] = useState("");
   const [hint, setHint] = useState(copy.en.hint);
@@ -83,6 +88,7 @@ export default function Page() {
   const token = useRef(0);
   const raf = useRef<number | null>(null);
   const t = copy[lang];
+  const lengthLabel = reviewLengths.find((l) => l.id === length)?.label ?? "2–3 Lines";
 
   const typeText = useCallback((text: string) => {
     if (raf.current) cancelAnimationFrame(raf.current);
@@ -110,12 +116,13 @@ export default function Page() {
       normalizeCat(cat),
       normalizeLang(lang === "hi" ? "hinglish" : lang === "mr" ? "mr" : "en"),
       usedIds,
-      usedTexts
+      usedTexts,
+      length
     );
     writeList(USED_IDS_KEY, [...usedIds, result.id], 500);
-    writeList(USED_TEXTS_KEY, [...usedTexts, result.text], 80);
+    writeList(USED_TEXTS_KEY, [...usedTexts, result.text], 120);
     return { review: result.text, id: result.id, source: "ai" };
-  }, [cat, lang]);
+  }, [cat, lang, length]);
 
   const load = useCallback(() => {
     const my = ++token.current;
@@ -149,54 +156,78 @@ export default function Page() {
     setTimeout(() => URL.revokeObjectURL(url), 1500);
   }
 
-  /**
-   * iOS Safari + Android: copy first, then let the real <a href> navigate
-   * in the same tap. Delayed window.open / location.assign gets blocked on iPhone.
-   */
-  function onCopyReview() {
-    copyTextReliable(review);
+  function onCopy() {
+    const targetUrl = googleReviewUrl();
+
+    let syncCopied = false;
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = review;
+      ta.setAttribute("readonly", "");
+      ta.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none;";
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      ta.setSelectionRange(0, review.length);
+      syncCopied = document.execCommand("copy");
+      document.body.removeChild(ta);
+    } catch {
+      /* fallback */
+    }
+
+    if (!syncCopied && navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(review).catch(() => {});
+    }
+
     setCopied(true);
     setHint(t.hint2);
+
+    const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
+    const isIOS =
+      /iPad|iPhone|iPod/.test(ua) ||
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    const isAndroid = /Android/i.test(ua);
+
+    if (isIOS) {
+      window.location.href = targetUrl;
+      return;
+    }
+
+    if (isAndroid) {
+      const win = window.open(targetUrl, "_blank", "noopener,noreferrer");
+      if (!win) window.location.assign(targetUrl);
+      return;
+    }
+
+    setTimeout(() => {
+      const win = window.open(targetUrl, "_blank", "noopener,noreferrer");
+      if (!win) window.location.assign(targetUrl);
+    }, 450);
   }
 
   const phoneReady = !shop.phoneTel.includes("X");
   const wa = whatsappUrl();
-  const marqueeBrands = [...shop.brands, ...shop.brands];
 
   return (
     <>
       <div className="bar" />
 
-      {/* Animated Ambient Background Orbs */}
-      <div className="bg-decor" aria-hidden="true">
-        <span className="orb orb-1" />
-        <span className="orb orb-2" />
-        <span className="orb orb-3" />
-      </div>
-
       <div className="page">
-        <div className="logo-wrap">
-          <Logo />
-        </div>
+        <Logo />
 
-        <h1 className="sr">{shop.name}</h1>
         <div className="brand">{shop.tagline}</div>
 
         <div className="stars" aria-label="5 out of 5 stars">
-          <span>★</span>
-          <span>★</span>
-          <span>★</span>
-          <span>★</span>
-          <span>★</span>
+          ★★★★★
         </div>
         <div className="sub">{t.sub}</div>
 
         <div className="cats">
           <div className="row">
-            {categories.map((c, idx) => (
+            {categories.map((c) => (
               <button
                 key={c.id}
-                style={{ animationDelay: `${idx * 0.05}s` }}
+                type="button"
                 className={`chip${cat === c.id ? " on" : ""}`}
                 onClick={() => setCat(c.id)}
               >
@@ -206,41 +237,53 @@ export default function Page() {
           </div>
         </div>
 
-        <div className="lang">
-          <button className={lang === "en" ? "on" : ""} onClick={() => setLang("en")}>
-            English
-          </button>
-          <button className={lang === "hi" ? "on" : ""} onClick={() => setLang("hi")}>
-            Hinglish
-          </button>
-          <button className={lang === "mr" ? "on" : ""} onClick={() => setLang("mr")}>
-            मराठी (Marathi)
-          </button>
+        <div className="controls-bar">
+          <div className="lang" role="group" aria-label="Language">
+            <button type="button" className={lang === "en" ? "on" : ""} onClick={() => setLang("en")}>
+              English
+            </button>
+            <button type="button" className={lang === "hi" ? "on" : ""} onClick={() => setLang("hi")}>
+              Hinglish
+            </button>
+            <button type="button" className={lang === "mr" ? "on" : ""} onClick={() => setLang("mr")}>
+              मराठी
+            </button>
+          </div>
+
+          <div className="lang lines" role="group" aria-label={t.lines}>
+            {reviewLengths.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                className={length === opt.id ? "on" : ""}
+                title={opt.linesText}
+                onClick={() => setLength(opt.id)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="card">
           <div className="lbl">
-            {t.lbl}
-            {aiReady ? <span className="ai-pill">✨ AI SMART</span> : null}
+            {t.lbl} ({lengthLabel})
+            {aiReady ? <span className="ai-pill">✨ Natural</span> : null}
           </div>
           <div id="rv" className={typing ? "typing" : ""}>
             {shown}
           </div>
           <div className="div" />
           <div className="btns">
-            <a
-              className={`cta${copied ? " ok" : ""}`}
-              href={googleReviewUrl()}
-              rel="noopener noreferrer"
-              onClick={onCopyReview}
-            >
+            <button type="button" className={`cta${copied ? " ok" : ""}`} onClick={onCopy}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                 <rect x="9" y="9" width="13" height="13" rx="2" />
                 <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
               </svg>
               <span>{copied ? t.done : t.copy}</span>
-            </a>
+            </button>
             <button
+              type="button"
               className={`new${spin ? " spin" : ""}`}
               title="New review"
               onClick={() => {
@@ -259,18 +302,21 @@ export default function Page() {
           <div className="disc">{t.disc}</div>
         </div>
 
-        {/* Animated Brands Ticker */}
-        <div className="marquee-wrap" aria-label="Available brands">
-          <div className="marquee-track">
-            {marqueeBrands.map((b, i) => (
-              <span key={`${b}-${i}`} className="marquee-item">
-                <b>●</b> {b}
-              </span>
-            ))}
+        <div className="stats-row" aria-label="Store highlights">
+          <div className="stat-pill">
+            <strong>4.9 ★</strong>
+            <span>Customer Rating</span>
+          </div>
+          <div className="stat-pill">
+            <strong>0% EMI</strong>
+            <span>Easy Finance</span>
+          </div>
+          <div className="stat-pill">
+            <strong>100%</strong>
+            <span>Original Brands</span>
           </div>
         </div>
 
-        {/* Social & Action Buttons */}
         <div className="icons">
           <a className="ib" href={shop.instagram} target="_blank" rel="noopener noreferrer">
             <i>
@@ -344,7 +390,7 @@ export default function Page() {
             <br />
             Directions
           </a>
-          <button className="ib" onClick={saveContact} aria-label="Save Contact">
+          <button type="button" className="ib" onClick={saveContact} aria-label="Save Contact">
             <i>
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                 <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
@@ -359,143 +405,45 @@ export default function Page() {
           </button>
         </div>
 
-        {/* Store Highlights Grid (Responsive for Mobile & Desktop) */}
-        <div className="stats-grid">
-          <div className="stat-box">
-            <span className="stat-num">4.9 ★</span>
-            <span className="stat-lbl">Customer Rating</span>
-          </div>
-          <div className="stat-box">
-            <span className="stat-num">0% EMI</span>
-            <span className="stat-lbl">Easy Finance</span>
-          </div>
-          <div className="stat-box">
-            <span className="stat-num">100%</span>
-            <span className="stat-lbl">Original Brands</span>
-          </div>
+        <div className="addr">
+          {shop.address}
+          <br />
+          📞 {shop.phoneDisplay}
+          <div className="addr-meta">🕒 {shop.hours}</div>
         </div>
 
-        {/* Store Location Section & What We Offer (Side-by-side on desktop, stacked on mobile) */}
-        <div className="bottom-grid">
-          <div className="map-card">
-            <div className="loc-header">
-              <div className="loc-icon">
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M21 10c0 7-9 13-9 13S3 17 3 10a9 9 0 0 1 18 0z" />
-                  <circle cx="12" cy="10" r="3" />
-                </svg>
-              </div>
-              <div className="loc-meta">
-                <h3>Visit Our Showroom</h3>
-                <p>{shop.address}</p>
-              </div>
-            </div>
-
-            <div className="loc-pills">
-              <a href={`tel:${shop.phoneTel}`} className="loc-pill">
-                <span>📞</span> {shop.phoneDisplay}
-              </a>
-              <span className="loc-pill">
-                <span>🕒</span> {shop.hours}
-              </span>
-            </div>
-
-            <div className="map">
-              <iframe
-                src={mapsEmbedUrl()}
-                title={`SS Mobile ${shop.area} Satellite Location`}
-                loading="lazy"
-                allowFullScreen
-                sandbox="allow-scripts allow-same-origin allow-popups"
-                referrerPolicy="strict-origin-when-cross-origin"
-              />
-            </div>
-
-            <div className="loc-actions">
-              <a className="loc-btn primary" href={mapsDirectionsUrl()} target="_blank" rel="noopener noreferrer">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                  <polygon points="3 11 22 2 13 21 11 13 3 11" />
-                </svg>
-                Get Directions on Google Maps
-              </a>
-            </div>
-          </div>
-
-          <div className="info">
-            <div className="info-badge">ALL BRANDS UNDER ONE ROOF</div>
-            <h3>What we offer</h3>
-            <ul>
-              {shop.offers.map((item) => (
-                <li key={item}>
-                  <span className="chk">✓</span>
-                  <span>{item}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
+        <div className="map">
+          <iframe
+            src={mapsEmbedUrl()}
+            title={`SS Mobile ${shop.area} Location`}
+            loading="lazy"
+            allowFullScreen
+            sandbox="allow-scripts allow-same-origin allow-popups"
+            referrerPolicy="strict-origin-when-cross-origin"
+          />
         </div>
+
+        <a className="map-link" href={mapsDirectionsUrl()} target="_blank" rel="noopener noreferrer">
+          Get Directions on Google Maps
+        </a>
+
+        <div className="info">
+          <div className="info-badge">All brands under one roof</div>
+          <h3>What we offer</h3>
+          <ul>
+            {shop.offers.map((item) => (
+              <li key={item}>
+                <span className="chk">✓</span>
+                <span>{item}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+
+        <p className="footer-note">
+          © {new Date().getFullYear()} {shop.name} {shop.area}, Nashik
+        </p>
       </div>
-
-      {/* Amazing Animated Dark-Luxury Footer */}
-      <footer className="site-footer">
-        <div className="footer-glow" />
-        <div className="footer-inner">
-          <div className="footer-top">
-            <div className="footer-brand">
-              <div className="footer-logo-row">
-                <Logo />
-                <div>
-                  <h4>SS MOBILE</h4>
-                  <p>{shop.area.toUpperCase()} ({shop.branchLabel.toUpperCase()}) · NASHIK</p>
-                </div>
-              </div>
-              <p className="footer-desc">
-                Your trusted destination for All-Brand 5G Smartphones, Smart LED TVs, Bluetooth Speakers, 5.1 Home Theaters, Genuine Accessories &amp; Expert Mobile Repair.
-              </p>
-              {shop.ownerTitle ? (
-                <div className="footer-owner-pill">
-                  <span>👤 Owners:</span> <strong>{shop.ownerTitle}</strong>
-                </div>
-              ) : null}
-            </div>
-
-            <div className="footer-col">
-              <h5>Products &amp; Services</h5>
-              <ul>
-                <li>📱 All-Brand 5G Smartphones</li>
-                <li>📺 4K Smart LED &amp; Google TVs</li>
-                <li>🔊 Speakers, Soundbars &amp; Home Theaters</li>
-                <li>🎧 Covers, UV Glass, Chargers &amp; Earbuds</li>
-                <li>🛠️ Fast Mobile Display &amp; Battery Repair</li>
-                <li>🔄 Instant Old Phone Exchange &amp; 0% EMI</li>
-              </ul>
-            </div>
-
-            <div className="footer-col">
-              <h5>Visit &amp; Connect</h5>
-              <div className="footer-contact-list">
-                <a href={`tel:${shop.phoneTel}`}>📞 Call: {shop.phoneDisplay}</a>
-                <a href={wa} target="_blank" rel="noopener noreferrer">💬 WhatsApp: {shop.whatsappDisplay || shop.phoneDisplay}</a>
-                <a href={shop.instagram} target="_blank" rel="noopener noreferrer">📸 Store Instagram</a>
-                {shop.ownerInstagram ? (
-                  <a href={shop.ownerInstagram} target="_blank" rel="noopener noreferrer">👑 {shop.ownerInstagramLabel}</a>
-                ) : null}
-                {shop.secondOwnerInstagram ? (
-                  <a href={shop.secondOwnerInstagram} target="_blank" rel="noopener noreferrer">👑 {shop.secondOwnerInstagramLabel}</a>
-                ) : null}
-                <a href={shop.facebook} target="_blank" rel="noopener noreferrer">📘 Facebook Page</a>
-                <a href={mapsDirectionsUrl()} target="_blank" rel="noopener noreferrer">📍 {shop.address}</a>
-              </div>
-              <div className="footer-hours">🕒 {shop.hours}</div>
-            </div>
-          </div>
-
-          <div className="footer-bottom">
-            <span>© {new Date().getFullYear()} SS Mobile {shop.area}. All Rights Reserved.</span>
-            <span>Crafted with ❤️ for Happy Customers</span>
-          </div>
-        </div>
-      </footer>
     </>
   );
 }

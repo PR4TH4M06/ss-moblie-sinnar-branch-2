@@ -1,21 +1,50 @@
 import type { Metadata, Viewport } from "next";
+import { Cormorant_Garamond, Jost } from "next/font/google";
 import "./globals.css";
 import { shop } from "@/lib/shop";
 
+const cormorant = Cormorant_Garamond({
+  subsets: ["latin"],
+  weight: ["600", "700"],
+  variable: "--font-cormorant",
+  display: "swap",
+});
+
+const jost = Jost({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-jost",
+  display: "swap",
+});
+
 export const metadata: Metadata = {
-  title: `${shop.name} (${shop.area} - ${shop.branchLabel}) - Official Review & Store Portal`,
-  description: `Share your experience at ${shop.name}, ${shop.area} (${shop.branchLabel}) — Smartphones, Smart TVs, Speakers, Home Theater & Service.`,
+  title: `${shop.name} (${shop.area}) - Official Review & Store Portal`,
+  description: `Share your experience at ${shop.name}, ${shop.area}, Nashik — Smartphones, Smart TVs, Speakers, Home Theater & Service.`,
   referrer: "strict-origin-when-cross-origin",
   robots: {
     index: true,
     follow: true,
+  },
+  formatDetection: {
+    telephone: false,
+  },
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: `${shop.name} ${shop.area}`,
+  },
+  icons: {
+    icon: "/favicon.svg",
+    apple: "/logo.png",
   },
 };
 
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  themeColor: "#ffe500",
+  maximumScale: 5,
+  viewportFit: "cover",
+  themeColor: "#0e1726",
 };
 
 const isProd = process.env.NODE_ENV === "production";
@@ -26,7 +55,7 @@ const cspContent = isProd
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="en" className={`${cormorant.variable} ${jost.variable}`}>
       <head>
         <meta httpEquiv="X-Content-Type-Options" content="nosniff" />
         <meta name="referrer" content="strict-origin-when-cross-origin" />
@@ -35,12 +64,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           content="camera=(), microphone=(), geolocation=(), payment=(), usb=()"
         />
         <meta httpEquiv="Content-Security-Policy" content={cspContent} />
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="" />
-        <link
-          href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&family=Jost:wght@400;500;600;700&family=Syne:wght@700;800&display=swap"
-          rel="stylesheet"
-        />
       </head>
       <body>{children}</body>
     </html>
